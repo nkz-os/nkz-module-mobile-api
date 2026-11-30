@@ -56,8 +56,10 @@ def plant(assessment: dict | None) -> Light:
             params={"stressor": assessment.get("dominantStressor")},
         )
     if thermal in ("high", "critical"):
-        frost = _num(assessment.get("frostHours"))
-        key = "state.plant.frost" if frost is not None and frost > 0 else "state.plant.heat"
+        # frostHours is only on assessments stored before it was dropped; keep their light.
+        hours = _num(assessment.get("frostHours"))
+        frost = _s(assessment.get("thermalCondition")).startswith("frost") or (hours is not None and hours > 0)
+        key = "state.plant.frost" if frost else "state.plant.heat"
         return Light(level="bad", messageKey=key)
     if _s(assessment.get("vigorCondition")) in ("below_expected", "anomalous_senescence"):
         return Light(level="warn", messageKey="state.plant.vigor_low")
