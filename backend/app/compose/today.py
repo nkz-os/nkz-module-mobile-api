@@ -16,6 +16,21 @@ _RECORD_JOBS = {"irrigate", "sow", "treat", "harvest"}
 _INFO_JOBS = {"pending_assessment", "none_until"}
 
 
+# When an Alert was issued: SDM dateIssued (any form the broker returns), else the
+# earlier top-level observedAt, a reserved NGSI-LD name (PND-591).
+_ISSUED_NAMES = ("dateIssued", "https://smartdatamodels.org/dataModel.Alert/dateIssued")
+
+
+def _issued_at(a: dict) -> str | None:
+    for name in _ISSUED_NAMES:
+        v = _unwrap(a.get(name))
+        if isinstance(v, dict):
+            v = v.get("@value")
+        if _str(v):
+            return v
+    return _str(_unwrap(a.get("observedAt")))
+
+
 def _iso(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -58,7 +73,7 @@ def _risk_cards(res: SourceResult, lang: str, now: str) -> list[Card]:
             urgency = explicit
         else:
             urgency = "vibrate" if sev in ("high", "critical") and cat in ("disease", "pest") else "silent"
-        at = _str(_unwrap(a.get("observedAt"))) or _str(_unwrap(a.get("validFrom"))) or now
+        at = _issued_at(a) or _str(_unwrap(a.get("validFrom"))) or now
         cards.append(Card(
             id=aid, kind="alert", urgency=urgency, parcelId=urn,
             parcelName=name if isinstance(name, str) and name else None,
