@@ -247,3 +247,26 @@ def test_monitor_satellite_at_most_one_card_per_parcel():
 def test_monitor_satellite_ignores_malformed_jobs():
     out = build(parcels=[row(pid="p1", jobs="monitor_satellite"), row(pid="p2", jobs=[None, "x", {"kind": 3}])])
     assert out.cards == []
+
+
+# PND-591: an Alert carries its issue time as SDM dateIssued; observedAt is the earlier
+# top-level attribute (a reserved NGSI-LD name). Both are read.
+def _issued(**kw):
+    return {"id": "a1", "category": "disease", "alertType": "X", "severity": "high",
+            "refEntity": "p1", **kw}
+
+
+def test_risk_alert_time_from_date_issued_in_every_form():
+    dt = {"@type": "DateTime", "@value": "2026-11-02T10:00:00Z"}
+    for a in (_issued(dateIssued={"type": "Property", "value": dt}),
+              _issued(dateIssued=dt),
+              _issued(dateIssued={"type": "Property", "value": "2026-11-02T10:00:00Z"}),
+              _issued(**{"https://smartdatamodels.org/dataModel.Alert/dateIssued":
+                         {"type": "Property", "value": dt}})):
+        assert build(risks=[a]).cards[0].at == "2026-11-02T10:00:00Z"
+
+
+def test_risk_alert_date_issued_wins_over_observed_at():
+    a = _issued(dateIssued={"type": "Property", "value": "2026-11-02T10:00:00Z"},
+                observedAt="2026-10-01T00:00:00Z")
+    assert build(risks=[a]).cards[0].at == "2026-11-02T10:00:00Z"
