@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     vegetation_url: str = "http://vegetation-prime-api-service:8000"
     notifications_url: str = "http://notifications-api-service:8000"
 
-    # Deadlines (seconds)
+    # Deadlines (seconds). Someone is waiting: the mobile app gives up at 15 s, so the whole
+    # request has to fit well below that. The swr_refresh_* ones are for background work only.
     source_timeout_s: float = 5.0
     source_timeout_parcels_s: float = 10.0  # crop-health /parcels fans out per parcel
     request_budget_s: float = 12.0
@@ -41,6 +42,11 @@ class Settings(BaseSettings):
     cache_stale_ttl_briefing_s: int = 21600
     cache_stale_ttl_today_s: int = 21600
     cache_stale_ttl_parcels_s: int = 21600
+
+    # An answer with a source missing: kept apart and briefly, so a source that is down does
+    # not make every load wait for it (seconds)
+    cache_ttl_partial_s: int = 15
+    cache_stale_ttl_partial_s: int = 300
 
     # Optional Redis backend for SWR cache (empty = in-memory fallback)
     redis_url: str = ""

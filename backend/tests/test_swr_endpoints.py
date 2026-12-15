@@ -42,6 +42,9 @@ PARCELS_V2 = {
         }
     ]
 }
+# (per source, parcels source, whole request), seconds
+FOREGROUND = (5.0, 10.0, 12.0)
+BACKGROUND = (12.0, 20.0, 25.0)
 RISK_EMPTY = {"alerts": []}
 WX_EMPTY = {"alerts": []}
 TIMELINE = {"current": {"species": "TRZAX", "start": {"date": "2026-10-20", "provenance": "actual"}}}
@@ -78,6 +81,7 @@ def async_client(settings_env, clock):
     app.state.swr_today = SWRCache(s.cache_ttl_today_s, s.cache_stale_ttl_today_s, clock=lambda: clock[0])
     app.state.swr_parcels = SWRCache(s.cache_ttl_parcels_s, s.cache_stale_ttl_parcels_s, clock=lambda: clock[0])
     app.state.swr_briefing = SWRCache(s.cache_ttl_briefing_s, s.cache_stale_ttl_briefing_s, clock=lambda: clock[0])
+    app.state.swr_partial = SWRCache(s.cache_ttl_partial_s, s.cache_stale_ttl_partial_s, clock=lambda: clock[0])
     return app
 
 
@@ -113,13 +117,13 @@ async def test_today_swr_fresh_stale_singleflight_and_extended_budget(async_clie
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
-            # 1. Cold miss -> foreground fetch uses extended budget so first request populates cache
+            # 1. Cold miss -> someone is waiting: the short deadlines apply
             r1 = await ac.get("/api/mobile/today", headers=auth_headers)
             assert r1.status_code == 200
             b1 = r1.json()
             assert "stale" not in b1
             assert b1["generatedAt"]
-            assert observed_budgets == [(12.0, 20.0, 25.0)]
+            assert observed_budgets == [FOREGROUND]
 
             # 2. Fresh hit -> no upstream call, no stale flag, identical generatedAt
             clock[0] += 10.0
@@ -146,8 +150,8 @@ async def test_today_swr_fresh_stale_singleflight_and_extended_budget(async_clie
             gate.set()
             await app.state.swr_today.wait_inflight()
 
-            # Extended budget was used for both cold miss and background refresh
-            assert observed_budgets == [(12.0, 20.0, 25.0), (12.0, 20.0, 25.0)]
+            # The long deadlines are for the background refresh only
+            assert observed_budgets == [FOREGROUND, BACKGROUND]
 
             # 4. Next request gets the refreshed fresh payload without stale flag
             r5 = await ac.get("/api/mobile/today", headers=auth_headers)
@@ -223,7 +227,7 @@ async def test_parcels_swr_stale_refresh_bypasses_shared_and_preserves_good_on_d
             b1 = r1.json()
             assert "stale" not in b1
             assert b1["parcels"][0]["parcelName"] == "Norte"
-            assert observed_budgets == [(12.0, 20.0, 25.0)]
+            assert observed_budgets == [FOREGROUND]
 
             # Fresh hit
             clock[0] += 20.0
@@ -250,7 +254,7 @@ async def test_parcels_swr_stale_refresh_bypasses_shared_and_preserves_good_on_d
             assert "stale" not in b5
             assert b5["parcels"][0]["parcelName"] == "Norte Updated"
             assert risk_route.call_count == 3
-            assert observed_budgets == [(12.0, 20.0, 25.0)] * 3
+            assert observed_budgets == [FOREGROUND, BACKGROUND, BACKGROUND]
 
 
 @pytest.mark.asyncio
@@ -321,7 +325,7 @@ async def test_briefing_swr_fresh_stale_and_degraded_protection(
             b1 = r1.json()
             assert r1.status_code == 200 and "stale" not in b1
             assert b1["parcelName"] == "Norte"
-            assert observed_budgets == [(12.0, 20.0, 25.0)]
+            assert observed_budgets == [FOREGROUND]
 
             # Fresh hit
             clock[0] += 30.0
@@ -345,7 +349,7 @@ async def test_briefing_swr_fresh_stale_and_degraded_protection(
 
             r5 = await ac.get("/api/mobile/briefing/p1", headers=auth_headers)
             assert "stale" not in r5.json() and r5.json()["parcelName"] == "Norte v2"
-            assert observed_budgets == [(12.0, 20.0, 25.0)] * 3
+            assert observed_budgets == [FOREGROUND, BACKGROUND, BACKGROUND]
 
 
 @pytest.mark.asyncio

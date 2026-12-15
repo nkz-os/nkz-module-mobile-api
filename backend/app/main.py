@@ -29,7 +29,7 @@ def create_app() -> ModuleApp:
         try:
             yield
         finally:
-            for swr in (app.state.swr_briefing, app.state.swr_today, app.state.swr_parcels):
+            for swr in (app.state.swr_briefing, app.state.swr_today, app.state.swr_parcels, app.state.swr_partial):
                 try:
                     await swr.aclose()
                 except Exception:  # noqa: BLE001
@@ -66,6 +66,12 @@ def create_app() -> ModuleApp:
         settings.cache_stale_ttl_parcels_s,
         redis_client=redis_client,
         key_prefix=settings.redis_key_prefix,
+    )
+    app.state.swr_partial = SWRCache(
+        settings.cache_ttl_partial_s,
+        settings.cache_stale_ttl_partial_s,
+        redis_client=redis_client,
+        key_prefix=f"{settings.redis_key_prefix}partial:",
     )
     app.state.cache_parcels = TTLCache(settings.cache_ttl_parcels_s)
     app.state.cache_series = TTLCache(settings.cache_ttl_series_s)
