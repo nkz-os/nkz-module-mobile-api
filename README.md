@@ -35,6 +35,10 @@ A failing source degrades to a per-source status, never a 5xx.
 | `ALLOWED_ORIGINS` | SDK default | CORS allowlist |
 | `SOURCE_TIMEOUT_S` | `5` | Per-source deadline (seconds) |
 | `SOURCE_TIMEOUT_PARCELS_S` | `10` | Deadline for the crop-health parcel list (seconds) |
+| `REQUEST_BUDGET_S` | `12` | Whole first load (seconds); the app gives up at 15 |
+| `SWR_REFRESH_BUDGET_S` | `25` | Whole background refresh (seconds) |
+| `CACHE_TTL_PARTIAL_S` | `15` | How long an answer with a source missing is served before asking again |
+| `CACHE_STALE_TTL_PARTIAL_S` | `300` | How long it is still served, marked stale, while the refresh runs |
 | `DEFAULT_LANG` | `es` | Language when `lang` is omitted |
 
 ## Local run and tests

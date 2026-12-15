@@ -20,10 +20,10 @@ def _log(name: str, tenant: str, urn: str, status: str, rid: str = "") -> None:
 
 
 async def _guard(name: str, tenant: str, urn: str, aw: Awaitable[SourceResult],
-                 rid: str = "") -> SourceResult:
+                 rid: str = "", timeout_s: float | None = None) -> SourceResult:
     """Run a source coroutine under the source timeout; nothing escapes."""
     try:
-        return await asyncio.wait_for(aw, get_settings().source_timeout_s)
+        return await asyncio.wait_for(aw, timeout_s or get_settings().source_timeout_s)
     except (asyncio.TimeoutError, httpx.TimeoutException):
         _log(name, tenant, urn, "timeout", rid)
         return SourceResult("timeout")
@@ -38,12 +38,13 @@ async def _guard(name: str, tenant: str, urn: str, aw: Awaitable[SourceResult],
         return SourceResult("failed", error=type(exc).__name__)
 
 
-async def parcel_exists(client: OrionClient, urn: str, rid: str = "") -> SourceResult:
+async def parcel_exists(client: OrionClient, urn: str, rid: str = "",
+                        timeout_s: float | None = None) -> SourceResult:
     async def run() -> SourceResult:
         ent = await client.get_entity(urn, options="keyValues")
         return SourceResult("ok", data=ent)
 
-    return await _guard("orion.parcel", client.tenant_id, urn, run(), rid)
+    return await _guard("orion.parcel", client.tenant_id, urn, run(), rid, timeout_s)
 
 
 async def _variety(client: OrionClient, crop_id: str) -> str | None:
@@ -58,7 +59,8 @@ async def _variety(client: OrionClient, crop_id: str) -> str | None:
     return v if isinstance(v, str) and v else None
 
 
-async def crop(tenant_id: str, urn: str, client: OrionClient, rid: str = "") -> SourceResult:
+async def crop(tenant_id: str, urn: str, client: OrionClient, rid: str = "",
+               timeout_s: float | None = None) -> SourceResult:
     async def run() -> SourceResult:
         timeline = await fetch_crop_timeline(tenant_id, urn)
         if timeline is None:
@@ -69,7 +71,7 @@ async def crop(tenant_id: str, urn: str, client: OrionClient, rid: str = "") -> 
         variety = await _variety(client, crop_id) if crop_id else None
         return SourceResult("ok", data={"timeline": timeline, "variety": variety})
 
-    return await _guard("orion.crop", tenant_id, urn, run(), rid)
+    return await _guard("orion.crop", tenant_id, urn, run(), rid, timeout_s)
 
 
 def _iso_z(dt: datetime) -> str:

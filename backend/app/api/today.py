@@ -13,21 +13,12 @@ from ..schemas import TodayV1
 from ..sources import crop_health, notifications, risk, weather
 from ..sources.base import gather_with_budget
 from .errors import bad_request
+from .serving import missing_sources, serve
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 LANGS = ("es", "eu", "en")
 REPORT_ROLES = ("TenantAdmin", "TechnicalConsultant")
-
-
-def _refresh_settings(settings: Settings) -> Settings:
-    return settings.model_copy(
-        update={
-            "source_timeout_s": settings.swr_refresh_source_timeout_s,
-            "source_timeout_parcels_s": settings.swr_refresh_timeout_parcels_s,
-            "request_budget_s": settings.swr_refresh_budget_s,
-        }
-    )
 
 
 async def _fetch_today(
@@ -36,7 +27,7 @@ async def _fetch_today(
     ident: Identity,
     lang: str,
     wants_report: bool,
-) -> tuple[TodayV1, bool]:
+) -> tuple[TodayV1, int]:
     http = app.state.http
     tenant = ident.tenant_id
     sources = {}
@@ -54,8 +45,7 @@ async def _fetch_today(
         app.state.cache_parcels.set(tenant, "ch:parcels", res["parcels"])
     out = compose.build(now=datetime.now(timezone.utc), lang=lang, **res)
     logger.info("today tenant=%s cards=%d sources=%s", tenant, len(out.cards), out.sources.model_dump())
-    good = not any(v in ("failed", "timeout") for v in out.sources.model_dump().values())
-    return out, good
+    return out, missing_sources(out.sources)
 
 
 @router.get("/today", response_model=TodayV1)
@@ -69,23 +59,9 @@ async def get_today(request: Request, lang: str | None = Query(default=None), ct
     wants_report = ctx.has_any_role(REPORT_ROLES)
     key = f"today:{lang}:{'report' if wants_report else 'noreport'}"
 
-    hit = await app.state.swr_today.get(tenant, key)
-    if hit.status == "fresh" and hit.payload is not None:
-        return TodayV1.model_validate(hit.payload)
-
     ident = from_request(request, ctx)
-    fetch_cfg = _refresh_settings(settings)
-    if hit.status == "stale" and hit.payload is not None:
-
-        async def _refresh() -> None:
-            out, good = await _fetch_today(app, fetch_cfg, ident, lang, wants_report)
-            if good:
-                await app.state.swr_today.set(tenant, key, out.model_dump(by_alias=True))
-
-        app.state.swr_today.trigger_refresh(tenant, key, _refresh)
-        return TodayV1.model_validate(hit.payload).model_copy(update={"stale": True})
-
-    out, good = await _fetch_today(app, fetch_cfg, ident, lang, wants_report)
-    if good:
-        await app.state.swr_today.set(tenant, key, out.model_dump(by_alias=True))
-    return out
+    return await serve(
+        settings=settings, complete=app.state.swr_today, partial=app.state.swr_partial,
+        tenant=tenant, key=key, model=TodayV1,
+        fetch=lambda cfg: _fetch_today(app, cfg, ident, lang, wants_report),
+    )

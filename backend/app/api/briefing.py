@@ -1,6 +1,7 @@
 """GET {prefix}/briefing/{parcel_id} - one-call parcel summary."""
 
 import logging
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Query, Request
@@ -15,20 +16,11 @@ from ..schemas import BriefingV1
 from ..sources import crop_health, field_ops, orion, risk, soil, weather
 from ..sources.base import gather_with_budget
 from .errors import bad_request
+from .serving import missing_sources, serve
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 LANGS = ("es", "eu", "en")
-
-
-def _refresh_settings(settings: Settings) -> Settings:
-    return settings.model_copy(
-        update={
-            "source_timeout_s": settings.swr_refresh_source_timeout_s,
-            "source_timeout_parcels_s": settings.swr_refresh_timeout_parcels_s,
-            "request_budget_s": settings.swr_refresh_budget_s,
-        }
-    )
 
 
 async def _fetch_briefing(
@@ -38,12 +30,13 @@ async def _fetch_briefing(
     client,
     urn: str,
     lang: str,
-) -> tuple[BriefingV1 | None, bool, bool]:
+) -> tuple[BriefingV1 | None, int]:
     tenant = ident.tenant_id
     http = app.state.http
-    exists = await orion.parcel_exists(client, urn, ident.request_id)
+    started = time.monotonic()
+    exists = await orion.parcel_exists(client, urn, ident.request_id, settings.source_timeout_s)
     if exists.status == "empty":
-        return None, False, True
+        return None, 0
     name = None
     if exists.status == "ok" and isinstance(exists.data, dict):
         n = exists.data.get("name")
@@ -51,8 +44,9 @@ async def _fetch_briefing(
 
     short = to_short(urn)
     res = await gather_with_budget(
-        settings.request_budget_s,
-        crop=orion.crop(tenant, urn, client, ident.request_id),
+        # The parcel lookup above is part of the same wait.
+        max(0.0, settings.request_budget_s - (time.monotonic() - started)),
+        crop=orion.crop(tenant, urn, client, ident.request_id, settings.source_timeout_s),
         latest=crop_health.latest(http, settings, ident, short),
         diseases=crop_health.diseases_active(http, settings, ident, short),
         phenology=crop_health.phenology(http, settings, ident, urn),
@@ -73,11 +67,8 @@ async def _fetch_briefing(
         **res,
     )
     logger.info("briefing tenant=%s urn=%s sources=%s", tenant, urn, out.sources.model_dump())
-    # A degraded response must not be frozen for the TTL.
-    good = exists.status == "ok" and not any(
-        v in ("failed", "timeout") for v in out.sources.model_dump().values()
-    )
-    return out, good, False
+    # Without the lookup the name is missing too: not a complete answer.
+    return out, missing_sources(out.sources) + (exists.status != "ok")
 
 
 @router.get("/briefing/{parcel_id:path}", response_model=BriefingV1)
@@ -98,26 +89,13 @@ async def get_briefing(
     tenant = ctx.tenant_id
     key = f"briefing:{urn}:{lang}"
 
-    hit = await app.state.swr_briefing.get(tenant, key)
-    if hit.status == "fresh" and hit.payload is not None:
-        return BriefingV1.model_validate(hit.payload)
-
     ident = from_request(request, ctx)
     client = app.orion(ctx)
-    fetch_cfg = _refresh_settings(settings)
-    if hit.status == "stale" and hit.payload is not None:
-
-        async def _refresh() -> None:
-            out, good, _not_found = await _fetch_briefing(app, fetch_cfg, ident, client, urn, lang)
-            if good and out is not None:
-                await app.state.swr_briefing.set(tenant, key, out.model_dump(by_alias=True))
-
-        app.state.swr_briefing.trigger_refresh(tenant, key, _refresh)
-        return BriefingV1.model_validate(hit.payload).model_copy(update={"stale": True})
-
-    out, good, not_found = await _fetch_briefing(app, fetch_cfg, ident, client, urn, lang)
-    if not_found or out is None:
+    out = await serve(
+        settings=settings, complete=app.state.swr_briefing, partial=app.state.swr_partial,
+        tenant=tenant, key=key, model=BriefingV1,
+        fetch=lambda cfg: _fetch_briefing(app, cfg, ident, client, urn, lang),
+    )
+    if out is None:
         return JSONResponse(status_code=404, content={"error": "parcel_not_found"})
-    if good:
-        await app.state.swr_briefing.set(tenant, key, out.model_dump(by_alias=True))
     return out
