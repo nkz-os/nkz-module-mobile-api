@@ -321,3 +321,34 @@ class SeriesV1(_Model):
     days: Literal[7, 30, 90]
     points: list[SeriesPoint]
     source: SourceStatus
+
+
+# --- sensors ----------------------------------------------------------------
+
+class SensorsSources(_Model):
+    devices: SourceStatus
+    measurements: SourceStatus  # failed|timeout: the readings are unknown, not absent
+
+
+class SensorReading(_Model):
+    controlledProperty: str
+    name: str  # tells apart two measurements of one property (two channels, two depths)
+    value: float
+    unitCode: str | None  # UN/CEFACT Rec 20, as stored; C62 = the stored unit has no code
+    dateObserved: str | None
+    timeSource: str | None  # "server": dateObserved is when it arrived
+
+
+class Sensor(_Model):
+    id: str
+    name: str | None
+    location: list[float] = Field(min_length=2, max_length=2)  # [lng, lat]
+    parcelId: str | None
+    readings: list[SensorReading]
+
+
+class SensorsV1(_Model):
+    version: Literal[1] = 1
+    generatedAt: str
+    sources: SensorsSources
+    sensors: list[Sensor]

@@ -110,3 +110,27 @@ async def photos(client: OrionClient, urn: str, since: datetime | None, limit: i
         return SourceResult("ok", data=found[:limit])
 
     return await _guard("orion.photos", client.tenant_id, urn, run(), rid)
+
+
+_SENSOR_PAGE = 1000  # the most the broker gives at once
+
+
+async def _all(client: OrionClient, name: str, type_: str, rid: str) -> SourceResult:
+    """Every entity of a type, however many pages that is: all of them or a failure."""
+    async def run() -> SourceResult:
+        found: list[dict[str, Any]] = []
+        while True:
+            rows = await client.query_entities(type=type_, limit=_SENSOR_PAGE, offset=len(found))
+            found.extend(rows)
+            if len(rows) < _SENSOR_PAGE:
+                return SourceResult("ok" if found else "empty", data=found)
+
+    return await _guard(name, client.tenant_id, "-", run(), rid)
+
+
+async def devices(client: OrionClient, rid: str = "") -> SourceResult:
+    return await _all(client, "orion.devices", "Device", rid)
+
+
+async def device_measurements(client: OrionClient, rid: str = "") -> SourceResult:
+    return await _all(client, "orion.measurements", "DeviceMeasurement", rid)

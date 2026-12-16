@@ -15,9 +15,11 @@ Design notes: the phase-1 contract document in the platform's internal docs.
 | `GET /briefing/{parcel_id}?lang=` | Per-parcel briefing composed from all sources |
 | `GET /parcels/{parcel_id}/photos?since=&limit=` | Parcel photos |
 | `GET /parcels/{parcel_id}/series?metric=&days=` | Metric time series (7, 30 or 90 days) |
+| `GET /sensors` | Sensors with a position and their latest measurements |
 
 `parcel_id` accepts the NGSI-LD URN or the short id; responses always carry the URN.
-A failing source degrades to a per-source status, never a 5xx.
+A failing source degrades to a per-source status, never a 5xx, except `/sensors`:
+without the device list it answers 503, so that the app keeps its last copy.
 
 ## Configuration (environment)
 
@@ -31,7 +33,7 @@ A failing source degrades to a per-source status, never a 5xx.
 | `FIELD_OPS_URL` | in-cluster service | Field-operations source |
 | `RISK_URL` | in-cluster service | Risk source |
 | `VEGETATION_URL` | in-cluster service | Vegetation source |
-| `ORION_LD_URL` | SDK default | Context broker (parcel existence) |
+| `ORION_LD_URL` | SDK default | Context broker (parcel existence, sensors) |
 | `ALLOWED_ORIGINS` | SDK default | CORS allowlist |
 | `SOURCE_TIMEOUT_S` | `5` | Per-source deadline (seconds) |
 | `SOURCE_TIMEOUT_PARCELS_S` | `10` | Deadline for the crop-health parcel list (seconds) |
